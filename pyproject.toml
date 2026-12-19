@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: © 2026 Tyler Nivin
+# SPDX-License-Identifier: MIT
+
+# Not an installable package — this pyproject hosts the Python tooling config (ruff, ty, pytest) and gives uv a managed dev env.
+# `[tool.uv] package = false` keeps uv from trying to build the repo. Run: uv run <tool>.
+[project]
+name = "pirack-2u"
+version = "0.0.0"
+requires-python = ">=3.14"
+description = "ESP32-S3-ETH ESPHome fan controller and thermal monitoring for a 2U Raspberry Pi rack"
+authors = [{ name = "Tyler Nivin", email = "tyler.nivin@gmail.com" }]
+license = "MIT"
+license-files = ["LICENSE", "LICENSES/*"]
+# A non-package (no build-system, nothing to `uv publish`) needs no upload guard.
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Home Automation",
+  "Topic :: System :: Hardware",
+  "Topic :: System :: Monitoring",
+]
+dependencies = []
+
+[dependency-groups]
+
+dev = ["ruff>=0.12", "ty>=1.0.0", "pytest>=8", "esphome>=2026.10.2,<2027.0.0"]
+
+[tool.uv]
+package = false
+# Limit universal locking to Apple Silicon macOS + Linux; Intel macOS (darwin x86_64) forks
+# esphome back to older releases carrying vulnerable transitive dependencies.
+environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'linux'",
+]
+# Resolve only releases at least a day old, the same wait Renovate applies before proposing an
+# update. uv.lock records just the span, so the lock stays stable day to day, and the cutoff only
+# moves forward, so a relock never rolls an already-locked package back.
+exclude-newer = "1 day"
+# What `uv add` writes. Applications get an upper bound at the next major (>=1.2.3,<2.0.0);
+# libraries get a floor only, so they don't box in their consumers. Renovate widens these ranges
+# and never narrows them.
+add-bounds = "major"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+# The Claude Code guard hooks ship from the template as-is, so they aren't this project's own
+# code to lint (a future ruff rule shouldn't redden your CI over them). The `**/.claude/hooks`
+# glob matches them at any depth.
+extend-exclude = ["**/.claude/hooks"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint]
+extend-select = ["ALL"]
+ignore = [
+  "D203",
+  "D212",
+  "D401",
+  "COM812",
+  "ISC001",
+  # hawkeye + reuse manage and enforce SPDX headers across the whole repo.
+  "CPY001",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# CLI scripts print to the user (T201) and aren't an importable package (INP001).
+"scripts/**" = ["T201", "INP001"]
+# Tests use assert; the dir isn't an importable package.
+"tests/**" = ["S101", "INP001"]

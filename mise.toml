@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: © 2026 Tyler Nivin
+# SPDX-License-Identifier: MIT
+
+# Project toolchain and task definitions for mise (https://mise.jdx.dev).
+# Python itself stays uv-managed via .python-version + pyproject.toml; mise pins the
+# repo-level CLIs (uv, prek, hawkeye, osv-scanner, taplo) and provides project tasks.
+
+[tools]
+prek = "0.5.11"
+uv = "0.14.0"
+"aqua:google/osv-scanner" = "2.7.1"
+"aqua:tamasfe/taplo" = "0.10.0"
+"github:fast/hawkeye" = "7.3.0"
+
+[tasks.setup]
+description = "Install Python/ESPHome dev dependencies and wire up git hooks"
+run = """
+uv sync
+prek install
+"""
+
+[tasks.config]
+description = "Validate the ESPHome YAML configuration (requires esphome/secrets.yaml)"
+run = "uv run esphome config esphome/pirack-2u.yaml"
+
+[tasks.compile]
+description = "Compile the ESPHome firmware without flashing"
+run = "uv run esphome compile esphome/pirack-2u.yaml"
+
+[tasks.flash]
+description = "Compile and flash firmware over USB or Ethernet OTA"
+run = "uv run esphome run esphome/pirack-2u.yaml"
+
+[tasks.logs]
+description = "Stream live logs from the ESP32-S3-ETH controller"
+run = "uv run esphome logs esphome/pirack-2u.yaml"
+
+[tasks.test]
+description = "Run pytest suite (esphome config, GPIO pin checks, C++ fan_control.h tests)"
+run = "uv run pytest"
+
+[tasks.gate]
+description = "Run the full prek quality gate (same checks as CI)"
+run = "prek run --all-files"
+
+[tasks.check]
+description = "Run tests and the full quality gate"
+depends = ["test", "gate"]

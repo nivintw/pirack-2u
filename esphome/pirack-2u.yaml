@@ -1,0 +1,502 @@
+# SPDX-FileCopyrightText: © 2026 Tyler Nivin
+# SPDX-License-Identifier: MIT
+
+# Pi Rack 2U Fan Controller — Waveshare ESP32-S3-ETH (PoE)
+# Controls 4 Noctua NF-A8 4-pin PWM fans across 2 halves (2 fans + 1 DS18B20 exhaust probe
+# per half), with 3-mode failsafe thermal control:
+#   1. Normal      — Hottest Pi CPU temp from Home Assistant (Prometheus)
+#   2. Backup      — Per-half DS18B20 exhaust probe (when HA offline or temp stale > 2 min)
+#   3. Last Resort — 100% fan speed (when no valid temperature is readable)
+
+substitutions:
+  device_name: "pirack-2u-fans"
+  friendly_name: "Pi Rack 2U Fans"
+
+  # Home Assistant entity publishing max(node_thermal_zone_temp) from Prometheus.
+  ha_cpu_temp_entity: "sensor.pi_cluster_max_cpu_temp"
+
+  # Waveshare ESP32-S3-ETH W5500 Ethernet SPI pins (fixed in hardware — do not reuse).
+  eth_clk_pin: "GPIO13"
+  eth_miso_pin: "GPIO12"
+  eth_mosi_pin: "GPIO11"
+  eth_cs_pin: "GPIO14"
+  eth_interrupt_pin: "GPIO10"
+  eth_reset_pin: "GPIO9"
+
+  # Fan PWM outputs (25 kHz per Intel 4-pin / Noctua NF-A8 spec; one PWM line per rack half).
+  # Avoids W5500 (9-14), TF card (4-7), USB (19-20), RGB LED (21), PSRAM (33-37),
+  # UART0 (43-44), and ESP32-S3 strapping pins (0, 3, 45, 46).
+  left_pwm_pin: "GPIO16"
+  right_pwm_pin: "GPIO17"
+
+  # Shared 1-Wire bus for DS18B20 temperature probes (requires 4.7 kOhm pull-up to 3.3 V).
+  one_wire_pin: "GPIO18"
+
+  # Tachometer inputs (open-collector; internal pull-up to 3.3 V enabled, 4 hardware PCNT units).
+  left_fan_1_tach_pin: "GPIO39"
+  left_fan_2_tach_pin: "GPIO40"
+  right_fan_1_tach_pin: "GPIO41"
+  right_fan_2_tach_pin: "GPIO42"
+
+  # DS18B20 64-bit ROM serial addresses.
+  # Replace these placeholders with the real 0x... addresses logged by ESPHome on first boot.
+  left_probe_address: "0x0000000000000001"
+  right_probe_address: "0x0000000000000002"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "2U Pi Rack dual-zone Noctua NF-A8 PWM fan controller (Waveshare ESP32-S3-ETH)"
+  includes:
+    - includes/fan_control.h
+  on_boot:
+    priority: 600
+    then:
+      # Start fans at 100% until the first control loop tick evaluates sensors cleanly.
+      - output.set_level:
+          id: left_fans_pwm
+          level: 100%
+      - output.set_level:
+          id: right_fans_pwm
+          level: 100%
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+ethernet:
+  type: W5500
+  clk_pin: ${eth_clk_pin}
+  miso_pin: ${eth_miso_pin}
+  mosi_pin: ${eth_mosi_pin}
+  cs_pin: ${eth_cs_pin}
+  interrupt_pin: ${eth_interrupt_pin}
+  reset_pin: ${eth_reset_pin}
+  clock_speed: 25MHz
+
+api:
+  id: ha_api
+  encryption:
+    key: !secret api_encryption_key
+  # Never reboot when Home Assistant is unreachable — stay running in Backup mode.
+  reboot_timeout: 0s
+
+# Reuses the Noise encryption key from `api:` automatically (ESPHome 2026.x).
+ota:
+  - platform: esphome
+    encryption: {}
+
+globals:
+  - id: last_cpu_temp_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: has_received_cpu_temp
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: left_commanded_speed_pct
+    type: float
+    restore_value: false
+    initial_value: "100.0f"
+  - id: right_commanded_speed_pct
+    type: float
+    restore_value: false
+    initial_value: "100.0f"
+  - id: left_mode_code
+    type: uint8_t
+    restore_value: false
+    initial_value: "2"
+  - id: right_mode_code
+    type: uint8_t
+    restore_value: false
+    initial_value: "2"
+
+one_wire:
+  - platform: gpio
+    id: temp_probe_bus
+    pin: ${one_wire_pin}
+
+output:
+  - platform: ledc
+    id: left_fans_pwm
+    pin: ${left_pwm_pin}
+    frequency: 25000 Hz
+  - platform: ledc
+    id: right_fans_pwm
+    pin: ${right_pwm_pin}
+    frequency: 25000 Hz
+
+# Tunable curve parameters — persisted in NVS flash so curves can be tuned from Home Assistant
+# without reflashing. Hard floor of 20% is enforced both here and in fan_control.h.
+number:
+  - platform: template
+    id: cfg_normal_min_temp
+    name: "Normal Curve Min Temp"
+    icon: "mdi:thermometer-low"
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 50.0
+    min_value: 25.0
+    max_value: 80.0
+    step: 1.0
+
+  - platform: template
+    id: cfg_normal_max_temp
+    name: "Normal Curve Max Temp"
+    icon: "mdi:thermometer-high"
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 70.0
+    min_value: 35.0
+    max_value: 95.0
+    step: 1.0
+
+  - platform: template
+    id: cfg_backup_min_temp
+    name: "Backup Curve Min Temp"
+    icon: "mdi:thermometer-low"
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 30.0
+    min_value: 15.0
+    max_value: 60.0
+    step: 1.0
+
+  - platform: template
+    id: cfg_backup_max_temp
+    name: "Backup Curve Max Temp"
+    icon: "mdi:thermometer-high"
+    unit_of_measurement: "°C"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 40.0
+    min_value: 20.0
+    max_value: 75.0
+    step: 1.0
+
+  - platform: template
+    id: cfg_min_fan_speed
+    name: "Minimum Fan Speed"
+    icon: "mdi:fan-speed-1"
+    unit_of_measurement: "%"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 20.0
+    min_value: 20.0
+    max_value: 100.0
+    step: 5.0
+
+  - platform: template
+    id: cfg_cpu_temp_stale_timeout
+    name: "CPU Temp Stale Timeout"
+    icon: "mdi:timer-alert-outline"
+    unit_of_measurement: "s"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 120.0
+    min_value: 30.0
+    max_value: 600.0
+    step: 10.0
+
+sensor:
+  # Hottest Pi CPU temperature forwarded from Home Assistant (Prometheus max(node_thermal_zone_temp)).
+  - platform: homeassistant
+    id: ha_cpu_temp
+    name: "Cluster Max CPU Temperature"
+    entity_id: ${ha_cpu_temp_entity}
+    device_class: temperature
+    unit_of_measurement: "°C"
+    accuracy_decimals: 1
+    on_raw_value:
+      then:
+        - lambda: |-
+            if (pirack::is_valid_temp(x)) {
+              id(last_cpu_temp_ms) = millis();
+              id(has_received_cpu_temp) = true;
+            }
+
+  # DS18B20 exhaust temperature probes (one per rack half on the shared 1-Wire bus).
+  - platform: dallas_temp
+    one_wire_id: temp_probe_bus
+    address: ${left_probe_address}
+    id: left_exhaust_temp
+    name: "Left Exhaust Temperature"
+    resolution: 12
+    update_interval: 10s
+
+  - platform: dallas_temp
+    one_wire_id: temp_probe_bus
+    address: ${right_probe_address}
+    id: right_exhaust_temp
+    name: "Right Exhaust Temperature"
+    resolution: 12
+    update_interval: 10s
+
+  # Fan tachometers (Noctua NF-A8 outputs 2 pulses/rev; pulse_counter reports pulses/min -> *0.5 = RPM).
+  # ESP32-S3 has 4 hardware PCNT units, mapping 1:1 to the 4 fans.
+  - platform: pulse_counter
+    id: left_fan_1_rpm
+    name: "Left Fan 1 RPM"
+    pin:
+      number: ${left_fan_1_tach_pin}
+      mode:
+        input: true
+        pullup: true
+    use_pcnt: true
+    internal_filter: 13us
+    update_interval: 5s
+    unit_of_measurement: "RPM"
+    icon: "mdi:fan"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.5
+
+  - platform: pulse_counter
+    id: left_fan_2_rpm
+    name: "Left Fan 2 RPM"
+    pin:
+      number: ${left_fan_2_tach_pin}
+      mode:
+        input: true
+        pullup: true
+    use_pcnt: true
+    internal_filter: 13us
+    update_interval: 5s
+    unit_of_measurement: "RPM"
+    icon: "mdi:fan"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.5
+
+  - platform: pulse_counter
+    id: right_fan_1_rpm
+    name: "Right Fan 1 RPM"
+    pin:
+      number: ${right_fan_1_tach_pin}
+      mode:
+        input: true
+        pullup: true
+    use_pcnt: true
+    internal_filter: 13us
+    update_interval: 5s
+    unit_of_measurement: "RPM"
+    icon: "mdi:fan"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.5
+
+  - platform: pulse_counter
+    id: right_fan_2_rpm
+    name: "Right Fan 2 RPM"
+    pin:
+      number: ${right_fan_2_tach_pin}
+      mode:
+        input: true
+        pullup: true
+    use_pcnt: true
+    internal_filter: 13us
+    update_interval: 5s
+    unit_of_measurement: "RPM"
+    icon: "mdi:fan"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.5
+
+  # Reported commanded PWM duty cycle for each half.
+  - platform: template
+    id: left_fans_speed_sensor
+    name: "Left Fans Speed"
+    unit_of_measurement: "%"
+    icon: "mdi:fan-auto"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: template
+    id: right_fans_speed_sensor
+    name: "Right Fans Speed"
+    unit_of_measurement: "%"
+    icon: "mdi:fan-auto"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: template
+    id: left_control_mode
+    name: "Left Zone Control Mode"
+    icon: "mdi:thermostat-auto"
+    update_interval: never
+
+  - platform: template
+    id: right_control_mode
+    name: "Right Zone Control Mode"
+    icon: "mdi:thermostat-auto"
+    update_interval: never
+
+  - platform: ethernet_info
+    ip_address:
+      name: "IP Address"
+      entity_category: diagnostic
+
+binary_sensor:
+  - platform: status
+    name: "Controller Status"
+    entity_category: diagnostic
+
+  # Per-fan 0 RPM stall alerts (delayed 15s to ignore boot spin-up).
+  - platform: template
+    id: left_fan_1_stall_alert
+    name: "Left Fan 1 Stall Alert"
+    device_class: problem
+    lambda: |-
+      return pirack::is_fan_stalled(id(left_commanded_speed_pct), id(left_fan_1_rpm).state);
+    filters:
+      - delayed_on: 15s
+
+  - platform: template
+    id: left_fan_2_stall_alert
+    name: "Left Fan 2 Stall Alert"
+    device_class: problem
+    lambda: |-
+      return pirack::is_fan_stalled(id(left_commanded_speed_pct), id(left_fan_2_rpm).state);
+    filters:
+      - delayed_on: 15s
+
+  - platform: template
+    id: right_fan_1_stall_alert
+    name: "Right Fan 1 Stall Alert"
+    device_class: problem
+    lambda: |-
+      return pirack::is_fan_stalled(id(right_commanded_speed_pct), id(right_fan_1_rpm).state);
+    filters:
+      - delayed_on: 15s
+
+  - platform: template
+    id: right_fan_2_stall_alert
+    name: "Right Fan 2 Stall Alert"
+    device_class: problem
+    lambda: |-
+      return pirack::is_fan_stalled(id(right_commanded_speed_pct), id(right_fan_2_rpm).state);
+    filters:
+      - delayed_on: 15s
+
+  # Aggregate alert for simple Home Assistant notification automations.
+  - platform: template
+    id: any_fan_stall_alert
+    name: "Any Fan Stall Alert"
+    device_class: problem
+    lambda: |-
+      return id(left_fan_1_stall_alert).state ||
+             id(left_fan_2_stall_alert).state ||
+             id(right_fan_1_stall_alert).state ||
+             id(right_fan_2_stall_alert).state;
+
+  # Temperature probe & failsafe alerts.
+  - platform: template
+    id: left_probe_fault
+    name: "Left Exhaust Probe Fault"
+    device_class: problem
+    lambda: |-
+      return !pirack::is_valid_temp(id(left_exhaust_temp).state);
+    filters:
+      - delayed_on: 30s
+
+  - platform: template
+    id: right_probe_fault
+    name: "Right Exhaust Probe Fault"
+    device_class: problem
+    lambda: |-
+      return !pirack::is_valid_temp(id(right_exhaust_temp).state);
+    filters:
+      - delayed_on: 30s
+
+  - platform: template
+    id: failsafe_last_resort_alert
+    name: "Thermal Failsafe Active"
+    device_class: problem
+    lambda: |-
+      const auto last_resort = static_cast<uint8_t>(pirack::ControlMode::LAST_RESORT);
+      return id(left_mode_code) == last_resort || id(right_mode_code) == last_resort;
+    filters:
+      - delayed_on: 15s
+
+button:
+  - platform: restart
+    name: "Restart Controller"
+    entity_category: diagnostic
+
+# Main 3-mode thermal control loop — runs every 5 seconds independently of Home Assistant.
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          const uint32_t now_ms = millis();
+          const bool api_connected = id(ha_api).is_connected();
+          const float cpu_temp = id(ha_cpu_temp).state;
+
+          const pirack::CurveConfig cfg{
+              id(cfg_normal_min_temp).state,
+              id(cfg_normal_max_temp).state,
+              id(cfg_backup_min_temp).state,
+              id(cfg_backup_max_temp).state,
+              id(cfg_min_fan_speed).state,
+              static_cast<uint32_t>(id(cfg_cpu_temp_stale_timeout).state * 1000.0f),
+          };
+
+          const auto left_res = pirack::compute_zone_control(
+              api_connected,
+              id(has_received_cpu_temp),
+              cpu_temp,
+              now_ms,
+              id(last_cpu_temp_ms),
+              id(left_exhaust_temp).state,
+              cfg);
+
+          const auto right_res = pirack::compute_zone_control(
+              api_connected,
+              id(has_received_cpu_temp),
+              cpu_temp,
+              now_ms,
+              id(last_cpu_temp_ms),
+              id(right_exhaust_temp).state,
+              cfg);
+
+          id(left_commanded_speed_pct) = left_res.speed_pct;
+          id(right_commanded_speed_pct) = right_res.speed_pct;
+          id(left_mode_code) = static_cast<uint8_t>(left_res.mode);
+          id(right_mode_code) = static_cast<uint8_t>(right_res.mode);
+
+          id(left_fans_pwm).set_level(left_res.speed_pct / 100.0f);
+          id(right_fans_pwm).set_level(right_res.speed_pct / 100.0f);
+
+          id(left_fans_speed_sensor).publish_state(left_res.speed_pct);
+          id(right_fans_speed_sensor).publish_state(right_res.speed_pct);
+
+          const char *left_mode_str = pirack::mode_name(left_res.mode);
+          if (id(left_control_mode).state != left_mode_str) {
+            id(left_control_mode).publish_state(left_mode_str);
+          }
+
+          const char *right_mode_str = pirack::mode_name(right_res.mode);
+          if (id(right_control_mode).state != right_mode_str) {
+            id(right_control_mode).publish_state(right_mode_str);
+          }
