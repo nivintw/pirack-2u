@@ -1,0 +1,40 @@
+### Dotenv / secrets ###
+.env
+
+### macOS ###
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+### Editors ###
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*~
+
+### superpowers:brainstorming local artifacts (mockups/companions, never committed) ###
+.superpowers/
+
+### Python / uv ###
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ty_cache/
+.coverage
+dist/
+build/
+*.egg-info/
+
+### MkDocs ###
+site/
+# The social-cards plugin caches generated og:image renders here across builds.
+.cache/
+
+### ESPHome ###
+esphome/.esphome/
+esphome/secrets.yaml

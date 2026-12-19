@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: © 2026 Tyler Nivin
+# SPDX-License-Identifier: MIT
+
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY.
+_commit: v1.16.1
+_src_path: gh:nivintw/copier-everything
+author_email: tyler.nivin@gmail.com
+author_name: Tyler Nivin
+contains_ansible: false
+contains_python: true
+include_devcontainer: false
+include_docker: false
+include_docs_site: true
+include_helm: false
+include_sql: false
+include_terraform: false
+initialize_repository: false
+license: MIT
+markdown_has_frontmatter: false
+project_description: ESP32-S3-ETH ESPHome fan controller and thermal monitoring for
+    a 2U Raspberry Pi rack
+project_name: Pi Rack 2U
+project_slug: pirack-2u
+python_source: false
+python_version: '3.14'
+release_model: single
+repo_name: pirack-2u
+repo_owner: nivintw
+test_frameworks:
+- pytest
+year: 2026

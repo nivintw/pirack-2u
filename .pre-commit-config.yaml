@@ -1,0 +1,234 @@
+# SPDX-FileCopyrightText: © 2026 Tyler Nivin
+# SPDX-License-Identifier: MIT
+
+# Pre-commit hooks, run by prek (https://github.com/j178/prek). Designed to run
+# identically locally and in CI: git-backed hooks self-bootstrap pinned envs, while
+# release-binary CLIs (uv, prek, hawkeye, osv-scanner, taplo) are pinned in mise.toml
+# and put on PATH by mise (locally and via jdx/mise-action in CI).
+#   Run on demand:  mise run gate
+#   Install hooks:  mise run setup
+
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit, manual]
+
+repos:
+  # ------------------------------ 🔧 Meta / Self-checks ----------------------------- #
+  - repo: meta
+    hooks:
+      # NOTE: check-hooks-apply is intentionally omitted. A freshly-scaffolded repo can
+      # legitimately have hygiene hooks (check-json, etc.) that match zero files until
+      # the project grows, and that meta-hook would fail the gate on those.
+      - id: check-useless-excludes
+        name: "🔧 pre-commit · Check for useless excludes"
+
+  # ------------------------------- 🌳 Git Hygiene ----------------------------------- #
+  - repo: builtin
+    hooks:
+      - id: check-added-large-files
+        name: "🌳 git · Block large file commits"
+        args: ["--maxkb=1024"]
+      - id: check-merge-conflict
+        name: "🌳 git · Detect conflict markers"
+      - id: no-commit-to-branch
+        name: "🌳 git · Protect main (commit via a branch, then merge)"
+      - id: check-case-conflict
+        name: "🌳 git · Detect case-insensitive name clashes"
+      - id: check-shebang-scripts-are-executable
+        name: "🌳 git · Shebang scripts must be executable"
+      - id: check-executables-have-shebangs
+        name: "🌳 git · Executables must have a shebang"
+      - id: detect-private-key
+        name: "🔒 security · Block committed private keys"
+      - id: mixed-line-ending
+        name: "🧹 cleanup · Normalize line endings (LF)"
+        args: ["--fix=lf"]
+      - id: trailing-whitespace
+        name: "🧹 cleanup · Remove trailing whitespace"
+        args: ["--markdown-linebreak-ext=md"]
+      - id: end-of-file-fixer
+        name: "🧹 cleanup · Ensure single newline at EOF"
+      - id: check-json
+        name: "🗂️ config · Validate JSON"
+        files: '\.json$'
+        # VS Code's .vscode/*.json are JSONC (comments + trailing commas) — valid for VS Code
+        # but not strict JSON, so check-json can't parse them. Match .vscode/ at any depth.
+        exclude: '(^|/)\.vscode/'
+      - id: check-toml
+        name: "🗂️ config · Validate TOML"
+
+  # -------------------------------- 🐚 Shell ---------------------------------------- #
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        name: "🐚 shell · Lint shell scripts with shellcheck"
+        args: ["-s", "bash", "-x"]
+
+  - repo: https://github.com/maxwinterstein/shfmt-py
+    rev: v4.2.0
+    hooks:
+      - id: shfmt
+        name: "🐚 shell · Format shell scripts with shfmt"
+        # -i 2 matches .editorconfig (indent_size = 2).
+        args: ["-w", "-i", "2"]
+
+  # ----------------------------- ⚙️ GitHub Actions ---------------------------------- #
+  # actionlint lints the workflows (and shellchecks their `run:` blocks); zizmor security-
+  # audits them. Both are pip-backed hooks that self-bootstrap a pinned env — no system
+  # binary, so they run identically locally and in CI.
+  - repo: https://github.com/Mateusz-Grzelinski/actionlint-py
+    rev: v1.7.12.24
+    hooks:
+      - id: actionlint
+        name: "⚙️ ci · Lint workflows with actionlint"
+        # shellcheck-py puts a shellcheck on PATH so actionlint can lint `run:` blocks
+        # without depending on a system install.
+        additional_dependencies: ["shellcheck-py"]
+
+  - repo: https://github.com/woodruffw/zizmor-pre-commit
+    rev: v1.32.0
+    hooks:
+      - id: zizmor
+        name: "🔒 ci · Audit workflows for security issues (zizmor)"
+        # --offline keeps THIS hook deterministic and token-free: the AST audits (template
+        # injection, excessive permissions, artipacked, …) run offline everywhere. The
+        # network audits (known-vulnerable-actions, ref-confusion) need a GH token, so they
+        # don't run in this hook — CI runs the FULL zizmor audit (online) as a dedicated
+        # step that SKIPs this hook (see ci.yml). Overriding args drops the upstream
+        # default, so re-add --no-progress.
+        args: ["--no-progress", "--offline"]
+
+  # ------------------------------- 🔒 Security -------------------------------------- #
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        name: "🔒 security · Detect secrets with gitleaks"
+
+  # ----------------------- 🔒 Dependency CVEs (supply chain) ------------------------ #
+  # ruff `ALL` lints the *code*, not the dependency tree. `uv audit` checks the resolved
+  # deps against PyPA advisories; osv-scanner cross-checks uv.lock against the OSV database
+  # (and also handles non-Python lockfiles). Both CLIs are pinned in mise.toml.
+  - repo: local
+    hooks:
+      - id: uv-audit
+        name: "🔒 deps · Audit dependencies for CVEs (uv audit)"
+        # `uv audit` is still a preview command (Renovate auto-bumps uv, and an experimental
+        # CLI surface is the most likely thing to rename/remove this flag) — watch uv release
+        # notes for `audit`'s stabilization and drop --preview-features once it graduates.
+        entry: mise x -- uv audit --preview-features audit-command
+        language: system
+        files: '^(pyproject\.toml|uv\.lock)$'
+        pass_filenames: false
+      - id: osv-scanner
+        name: "🔒 deps · Scan uv.lock for CVEs (osv-scanner)"
+        entry: mise x -- osv-scanner scan source --lockfile uv.lock
+        language: system
+        files: '^uv\.lock$'
+        pass_filenames: false
+
+  # --------------------------- ⚖️ Licensing & Compliance ---------------------------- #
+  # hawkeye (pinned in mise.toml; auto-discovers licenserc.toml) maintains the SPDX headers;
+  # reuse verifies overall REUSE compliance.
+  - repo: local
+    hooks:
+      - id: hawkeye-format
+        name: "⚖️ license · Add/format SPDX headers with hawkeye"
+        entry: mise x -- hawkeye format
+        language: system
+        pass_filenames: false
+        require_serial: true
+
+  - repo: https://github.com/fsfe/reuse-tool
+    rev: v6.3.0
+    hooks:
+      - id: reuse
+        name: "⚖️ license · Check REUSE compliance"
+
+  # ------------------------------- ✨ Spelling -------------------------------------- #
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.52.2
+    hooks:
+      - id: typos
+        name: "✨ language · Check spelling with typos"
+        # CHECK-ONLY: drop the hook default --write-changes; keep --force-exclude.
+        # Auto-discovers typos.toml at the repo root.
+        args: ["--force-exclude"]
+        pass_filenames: false
+
+  # -------------------------------- 🐍 Python --------------------------------------- #
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.5
+    hooks:
+      - id: ruff-check
+        name: "🐍 python · Lint with Ruff"
+        args: [--fix, --exit-non-zero-on-fix]
+      - id: ruff-format
+        name: "🐍 python · Format with Ruff"
+
+  - repo: https://github.com/abravalheri/validate-pyproject
+    rev: v0.27
+    hooks:
+      - id: validate-pyproject
+        name: "🐍 python · Validate pyproject.toml"
+        additional_dependencies: ["validate-pyproject-schema-store[all]"]
+
+  # --------------------------------- 📐 YAML ---------------------------------------- #
+  # yamllint validates YAML syntax and enforces style (auto-discovers .yamllint.yaml).
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        name: "📐 yaml · Validate and lint YAML with yamllint"
+
+  # -------------------------------- 📝 Markdown ------------------------------------- #
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.3.4
+    hooks:
+      - id: rumdl
+        name: "📝 markdown · Lint/format with rumdl"
+        args: [--fix]
+
+  # ----------------------------- ⚙️ Environment ------------------------------------- #
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.9
+    hooks:
+      - id: uv-lock
+        name: "⚙️ uv · Keep uv.lock in sync with pyproject.toml"
+
+  # ------------------------------ ✨ Commit Messages -------------------------------- #
+  # Plain Conventional Commits (no gitmoji): release-please derives version bumps from
+  # commit types and cannot parse a leading emoji, so commits must start with the bare type.
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.19.3
+    hooks:
+      - id: commitizen
+        name: "✨ commit-msg · Enforce Conventional Commits"
+        stages: [commit-msg]
+
+  # --------------------------------- 📝 TOML ---------------------------------------- #
+  # taplo is pinned in mise.toml and provided on PATH by mise.
+  - repo: local
+    hooks:
+      - id: taplo
+        name: "📝 toml · Format with taplo"
+        entry: mise x -- taplo format
+        language: system
+        types: [toml]
+        pass_filenames: false
+
+  # ---------------------------------- 🛠️ Local Tools ------------------------------- #
+  - repo: local
+    hooks:
+      - id: prek-validate-config
+        name: "🔧 pre-commit · Validate .pre-commit-config.yaml"
+        entry: mise x -- prek validate-config
+        language: system
+        files: '^\.pre-commit-config\.yaml$'
+
+      - id: ty
+        name: "🐍 python · Type-check with ty"
+        entry: mise x -- uv run ty check .
+        language: system
+        types: [python]
+        pass_filenames: false

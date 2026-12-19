@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: © 2026 Tyler Nivin
+# SPDX-License-Identifier: MIT
+
+# CI — the shared lint/format/test gate. REUSABLE (on: workflow_call); the triggers
+# live in the callers:
+#   - pr.yml    (on: pull_request)  → this gate. The open-PR pipeline.
+#   - main.yml  (on: push to main)  → this gate, THEN a release-please stage.
+# Defining the gate once means both pipelines run the exact same checks.
+#
+# Every prek hook self-bootstraps its pinned env (see .pre-commit-config.yaml), so the gate
+# here is the same `prek run` as local. Tools installed below back only the steps that run
+# outside prek.
+
+name: ci
+
+on:
+  workflow_call:
+    inputs:
+      skip-quality-gate:
+        description: >-
+          When true, skip the heavy lint/format/test steps but still report success.
+          main.yml sets this for release-please's bump commit (already validated as the
+          Release PR), so a release doesn't re-run the full gate (doubled minutes). Callers'
+          `needs: ci` is unaffected because the job still succeeds.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Distinct group prefix from the real callers' own (pr-/release-) so an identical github.ref
+# never collides with a caller's group — colliding names would cancel the caller mid-flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # fetch-depth: 0 so gitleaks scans the WHOLE history, not just the tip. The pre-commit
+          # `gitleaks --staged` hook is a no-op in CI's clean checkout (nothing is staged), so
+          # without this job a generated project ships effectively zero CI secret scanning — and
+          # a secret committed then removed in a later commit is invisible to a tip-only scan.
+          fetch-depth: 0
+          # Read-only gate — don't leave the checkout token in .git/config (zizmor artipacked).
+          persist-credentials: false
+      - name: Scan full git history for secrets (gitleaks)
+        if: inputs.skip-quality-gate != true
+        env:
+          # renovate: datasource=github-releases depName=gitleaks/gitleaks
+          GITLEAKS_VERSION: "8.30.1"
+          # SHA256 of gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz — refreshed with the version
+          # by scripts/refresh-binary-checksums.sh.
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"  # gitleaks:allow
+        run: |
+          set -euo pipefail
+          # Fail loudly on a shallow checkout rather than silently scanning a partial history —
+          # a shallow clone would turn this full-history scan into a false all-clear.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            echo "::error::Checkout is shallow — gitleaks would scan only partial history. Ensure fetch-depth: 0."
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xz -C "$RUNNER_TEMP" -f "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose .
+
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Read-only gate — don't leave the checkout token in .git/config (zizmor artipacked).
+          persist-credentials: false
+          # Full history, so the binary-pin check below can compare against the PR's base commit.
+          fetch-depth: 0
+
+      - name: Binary pins only move with their version
+        # A *_SHA256 / *_COMMIT pin that changes while its *_VERSION doesn't is a release asset
+        # swapped on a published tag, or a hand edit hiding one. Inside this required check so
+        # it blocks the merge, Renovate's included.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/check-binary-pins.sh "$BASE_SHA"
+
+      - name: Set up mise (tools from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # Match the fleet's 3-day release-age wait for jdx/mise (trust root for installed tools).
+          minimum_release_age: "3d"
+
+      - name: Cache uv downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Cache prek hook environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/prek
+          key: prek-${{ hashFiles('.pre-commit-config.yaml') }}
+          # Fall back to any prior prek cache so a hook-rev bump rebuilds only the changed
+          # env (not all of them) — matters more now there are more, oftener-bumped hooks.
+          restore-keys: |
+            prek-
+
+      - name: Run prek hooks (same as local)
+        if: inputs.skip-quality-gate != true
+        env:
+          # The fixer hooks (taplo, hawkeye-format, …) fail the run if they change a file, so
+          # running them here is the check. no-commit-to-branch is a commit-time guard
+          # meaningless in CI (we're checked out on the branch). zizmor runs --offline in the
+          # hook (token-free local gate) and is SKIP'd here so CI runs the FULL online audit
+          # as the dedicated step below instead.
+          SKIP: no-commit-to-branch,zizmor
+          # Fail closed when a toolchain prek downloads (python, node, go) has no checksum.
+          PREK_DOWNLOAD_CHECKSUM_POLICY: required
+        run: mise run gate
+
+      - name: Audit workflows for security issues (zizmor, online)
+        if: inputs.skip-quality-gate != true
+        # The prek zizmor hook is --offline (deterministic, token-free) and SKIP'd above, so
+        # CI runs the full audit here — the network audits (known-vulnerable-actions,
+        # ref-confusion) need a GH token; the AST audits run as in the hook. Pinned to the
+        # hook's zizmor version; contents:read suffices to query the advisory DB + resolve refs.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # renovate: datasource=pypi depName=zizmor
+          ZIZMOR_VERSION: "1.32.0"
+        run: uvx "zizmor@${ZIZMOR_VERSION}" --no-progress .github/workflows/
+
+      - name: Tests (pytest)
+        if: inputs.skip-quality-gate != true
+        run: mise run test
