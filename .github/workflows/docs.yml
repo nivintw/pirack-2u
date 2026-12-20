@@ -1,42 +1,81 @@
 # SPDX-FileCopyrightText: © 2026 Tyler Nivin
 # SPDX-License-Identifier: MIT
 
-# Thin caller: the actual MkDocs build-and-deploy logic lives in ONE place —
-# nivintw/repo-management's reusable workflow — so a `mkdocs`/`mkdocs-material` version
-# bump is one Renovate PR for the whole fleet, not one per repo. `pages: write` +
-# `id-token: write` are declared here (not inside the reusable workflow) because GitHub
-# requires the CALLING workflow to grant the permissions a reusable workflow's jobs use.
+# Build and deploy the Astro + Starlight docs site under docs/ using Bun (pinned in mise.toml).
+# Pull requests run the build-only verification job (no Pages permissions); pushes to main
+# (and manual dispatches) deploy the built docs/dist/ artifact to GitHub Pages.
 #
-# Pinned to a commit (zizmor's blanket unpinned-uses policy), not a tag — repo-management
-# has no release process for this workflow, so Renovate tracks and bumps the digest instead,
-# same as it does for every other `uses:` pin in this file (see main.yml/docs on Renovate's
-# GitHub Actions digest-pinning).
+# Inspired by nivintw/repo-management/.github/workflows/docs.yml (fetch-depth: 0 for Starlight
+# lastUpdated, persist-credentials: false, no deploy cache per zizmor cache-poisoning, full-SHA
+# action pins). Will migrate back to a thin caller once repo-management's reusable docs
+# workflow moves from Node+pnpm to mise+Bun.
+
 name: docs
 
 on:
   push:
     branches: [main]
-    # overrides/** is the theme-customization dir this same include_docs_site feature
-    # scaffolds (overrides/404.html) — a change there alone (the 404 page, or any future
-    # theme override) must trigger a redeploy too, or the live site silently goes stale.
-    paths: ['docs/**', 'mkdocs.yml', 'overrides/**']
+    paths: ['docs/**', 'mise.toml', '.github/workflows/docs.yml']
+  pull_request:
+    paths: ['docs/**', 'mise.toml', '.github/workflows/docs.yml']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-deploy:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history so Starlight's `lastUpdated` derives accurate per-page git dates.
+          fetch-depth: 0
+
+      - name: Set up Bun (from mise.toml)
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: bun
+          # No tool cache: this job builds the artifact deployed to Pages, so a poisoned cache
+          # could taint the deploy (zizmor cache-poisoning).
+          cache: false
+          minimum_release_age: "3d"
+
+      - name: Install docs dependencies (frozen lockfile)
+        working-directory: docs
+        run: bun install --frozen-lockfile
+
+      - name: Build site (astro build → docs/dist/)
+        working-directory: docs
+        run: bun run build
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
       pages: write
       id-token: write
-    # Held at the last MkDocs release on purpose: every later repo-management release needs an
-    # Astro site. The shared Renovate config disables updates to this pin until that migration.
-    uses: nivintw/repo-management/.github/workflows/docs.yml@e1949b798ee87018f16e1a41253ff36cf34f3b98 # v1.7.0
-    with:
-      # mkdocs.yml enables the git-revision-date-localized and llmstxt plugins
-      # (nivintw/repo-management#94, #97) — neither ships with mkdocs-material, so both
-      # need to be installed alongside it at build time.
-      extra-packages: mkdocs-git-revision-date-localized-plugin mkdocs-llmstxt
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

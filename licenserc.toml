@@ -34,7 +34,11 @@ excludes = [
   ".github/ISSUE_TEMPLATE/**",
   # Licensed via REUSE.toml instead of an inline header.
   "**/.gitignore",
-  "docs/assets/favicon.svg",
+  "docs/bun.lock",
+  "docs/public/**",
+  "docs/src/assets/**",
+  # Starlight docs content must start on line 1 with YAML frontmatter (`---`).
+  "docs/src/content/docs/**",
 ]
 
 [git]

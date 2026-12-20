@@ -19,30 +19,32 @@ ESP32-S3-ETH** fan controller for a 2U Raspberry Pi rack.
 
 ## Repository layout
 
-- `mise.toml` — Pinned repo-level CLIs (`uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`) and
+- `mise.toml` — Pinned repo-level CLIs (`bun`, `uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`) and
   project tasks (`mise tasks`).
 - `esphome/pirack-2u.yaml` — ESPHome device configuration (Waveshare ESP32-S3-ETH, W5500, ESP-IDF).
 - `esphome/includes/fan_control.h` — Pure C++ 3-mode thermal control & stall-detection logic.
 - `esphome/secrets.yaml.example` — Template for local `esphome/secrets.yaml` (gitignored).
 - `tests/` — `esphome config` validation, GPIO conflict checks, and host-compiled C++ unit tests
   for `fan_control.h`.
-- `docs/` — MkDocs Material site covering [hardware/wiring](docs/hardware.md) (including the
-  pre-power-up PoE isolation check) and [bring-up/Home Assistant](docs/bringup.md).
+- `docs/` — Astro Starlight site (built with Bun) covering
+  [hardware/wiring](docs/src/content/docs/hardware.md) (including the pre-power-up PoE isolation
+  check) and [bring-up/Home Assistant](docs/src/content/docs/bringup.md).
 
 ## Getting started
 
 Requires [mise](https://mise.jdx.dev/). `mise.toml` is the single source of truth (locally and
-in CI) for repo-level CLIs (`uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`) and project
+in CI) for repo-level CLIs (`bun`, `uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`) and project
 tasks, while [uv](https://docs.astral.sh/uv/) manages Python (`.python-version`) and `.venv`. Setting
 `python.uv_venv_auto = "source"` in `~/.config/mise/config.toml` makes `mise` auto-activate
 `.venv` on `cd`.
 
 ```bash
 mise trust && mise install
-mise run setup                                        # uv sync + prek install
+mise run setup                                        # uv sync + bun install + prek install
 cp esphome/secrets.yaml.example esphome/secrets.yaml  # then set a real key (openssl rand -base64 32)
 mise run config                                       # validate firmware config
 mise run flash                                        # build & flash (USB first, then Ethernet OTA)
+mise run docs:dev                                     # preview the Starlight docs site locally
 mise run check                                        # run pytest + full prek quality gate
 ```
 

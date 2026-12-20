@@ -1,9 +1,7 @@
-<!--
-SPDX-FileCopyrightText: © 2026 Tyler Nivin
-SPDX-License-Identifier: MIT
--->
-
-# Hardware & Wiring Guide
+---
+title: Hardware & Wiring
+description: Waveshare ESP32-S3-ETH pin map, Noctua 4-pin & DS18B20 wiring, and the pre-power-up PoE isolation multimeter check.
+---
 
 ## Components
 
@@ -16,12 +14,13 @@ SPDX-License-Identifier: MIT
 
 ## Pre-power-up PoE isolation check
 
-!!! danger "Verify PoE DC ground isolation before tying grounds together"
-    The Noctua PWM and tachometer signals need a **common DC ground reference** between the
-    fan power supply and the ESP32-S3-ETH. Before connecting the fan GND to the ESP32 GND,
-    confirm with a multimeter that at least one (ideally both) of the PoE power supplies is
-    **galvanically isolated**. Tying DC grounds across two non-isolated PoE supplies can short
-    the PoE bus and damage the switch port or controller.
+:::danger[Verify PoE DC ground isolation before tying grounds together]
+The Noctua PWM and tachometer signals need a **common DC ground reference** between the
+fan power supply and the ESP32-S3-ETH. Before connecting the fan GND to the ESP32 GND,
+confirm with a multimeter that at least one (ideally both) of the PoE power supplies is
+**galvanically isolated**. Tying DC grounds across two non-isolated PoE supplies can short
+the PoE bus and damage the switch port or controller.
+:::
 
 1. Power both the **Waveshare PoE module** and the **fan PoE splitter** from the PoE switch
    with **no signal or ground wires** connecting the two circuits yet.
@@ -75,11 +74,12 @@ Noctua standard 4-pin wire colors:
 | Tachometer (2 pulses/rev) | Green | Dedicated ESP32 tach GPIO (`GPIO39`–`GPIO42`) |
 | PWM input (25 kHz) | Blue | Zone PWM GPIO (`GPIO16` left, `GPIO17` right) |
 
-!!! warning "ESP32-S3 GPIOs are 3.3 V only"
-    The Noctua tachometer pin is an open-collector output that pulls to GND twice per
-    revolution. Firmware enables the ESP32-S3's internal 3.3 V pull-up. If you add external
-    pull-up resistors for noise immunity on longer wire runs, pull up strictly to **3.3 V**
-    (e.g., 10 kΩ to `3V3`), **never** to 5 V or 12 V.
+:::caution[ESP32-S3 GPIOs are 3.3 V only]
+The Noctua tachometer pin is an open-collector output that pulls to GND twice per
+revolution. Firmware enables the ESP32-S3's internal 3.3 V pull-up. If you add external
+pull-up resistors for noise immunity on longer wire runs, pull up strictly to **3.3 V**
+(e.g., 10 kΩ to `3V3`), **never** to 5 V or 12 V.
+:::
 
 ## DS18B20 1-Wire wiring & expanding to 4 probes
 

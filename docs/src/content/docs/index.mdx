@@ -1,0 +1,59 @@
+---
+title: Pi Rack 2U
+description: ESP32-S3-ETH ESPHome fan controller and thermal monitoring for a 2U Raspberry Pi rack.
+template: splash
+hero:
+  tagline: Wired-Ethernet, PoE-powered ESPHome fan controller and thermal failsafe for a 2U Raspberry Pi rack.
+  actions:
+    - text: Hardware & Wiring
+      link: /pirack-2u/hardware/
+      icon: right-arrow
+    - text: Bring-Up & Home Assistant
+      link: /pirack-2u/bringup/
+      variant: minimal
+      icon: rocket
+---
+
+import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+## Architecture at a glance
+
+<CardGrid>
+  <Card title="Dual-zone 25 kHz PWM" icon="setting">
+    Drives 4 Noctua NF-A8 4-pin PWM fans (2 per rack half) across independent left and right zones with a hard 20% minimum speed floor.
+  </Card>
+  <Card title="Per-fan PCNT tach & stall alerts" icon="warning">
+    Reads all 4 tach wires via the ESP32-S3's 4 hardware pulse-counter units. Any fan at <code>0 RPM</code> for 15 s while commanded raises per-fan and aggregate fault alerts.
+  </Card>
+  <Card title="ROM-pinned 1-Wire exhaust probes" icon="puzzle">
+    Reads 2 DS18B20 exhaust probes (1 per half) on a single shared 1-Wire bus, pinned by 64-bit hardware ROM address so left and right never silently swap.
+  </Card>
+  <Card title="On-device thermal failsafe" icon="approve-check-circle">
+    Evaluates control curves locally every 5 s with <code>reboot_timeout: 0s</code> — a Home Assistant outage never reboots the controller or stalls the fans.
+  </Card>
+</CardGrid>
+
+## Three-mode failsafe thermal control
+
+| Mode | When active | Fans follow | 20% at | 100% at |
+| --- | --- | --- | --- | --- |
+| **Normal** | Home Assistant connected & CPU temp updated within 2 min | Hottest Pi CPU (`max(node_thermal_zone_temp)` from Prometheus) | ≤ 50 °C | ≥ 70 °C |
+| **Backup** | CPU temp stale (> 2 min) or Home Assistant unreachable | That half's DS18B20 exhaust probe | ≤ 30 °C | ≥ 40 °C |
+| **Last Resort** | Neither CPU temp nor that half's probe is readable | None (failsafe) | 100% | 100% |
+
+Fan speed never drops below **20%** (enforced in both firmware and Home Assistant config entities). All curve thresholds and the staleness timeout are exposed as Home Assistant config numbers backed by NVS flash so you can tune them live without reflashing.
+
+## Guides
+
+<CardGrid>
+  <LinkCard
+    title="Hardware & Wiring Guide"
+    description="Waveshare ESP32-S3-ETH pin map, Noctua 4-pin & DS18B20 wiring, and the pre-power-up PoE isolation multimeter check."
+    href="/pirack-2u/hardware/"
+  />
+  <LinkCard
+    title="Bring-Up & Home Assistant"
+    description="Secrets setup, first USB flash, DS18B20 ROM address discovery, Prometheus sensor snippet, and exposed entities."
+    href="/pirack-2u/bringup/"
+  />
+</CardGrid>

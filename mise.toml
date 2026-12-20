@@ -3,9 +3,13 @@
 
 # Project toolchain and task definitions for mise (https://mise.jdx.dev).
 # Python itself stays uv-managed via .python-version + pyproject.toml; mise pins the
-# repo-level CLIs (uv, prek, hawkeye, osv-scanner, taplo) and provides project tasks.
+# repo-level CLIs (bun, uv, prek, hawkeye, osv-scanner, taplo) and provides project tasks.
+
+[env]
+ASTRO_TELEMETRY_DISABLED = "1"
 
 [tools]
+bun = "1.5.0"
 prek = "0.5.11"
 uv = "0.14.0"
 "aqua:google/osv-scanner" = "2.7.1"
@@ -13,9 +17,10 @@ uv = "0.14.0"
 "github:fast/hawkeye" = "7.3.0"
 
 [tasks.setup]
-description = "Install Python/ESPHome dev dependencies and wire up git hooks"
+description = "Install Python/ESPHome + docs dependencies and wire up git hooks"
 run = """
 uv sync
+bun install --cwd docs --frozen-lockfile
 prek install
 """
 
@@ -46,3 +51,18 @@ run = "prek run --all-files"
 [tasks.check]
 description = "Run tests and the full quality gate"
 depends = ["test", "gate"]
+
+[tasks."docs:dev"]
+description = "Start the local Astro Starlight docs dev server"
+dir = "docs"
+run = "bun run dev"
+
+[tasks."docs:build"]
+description = "Build the Astro Starlight docs site into docs/dist/"
+dir = "docs"
+run = "bun run build"
+
+[tasks."docs:preview"]
+description = "Preview the built Astro Starlight docs site locally"
+dir = "docs"
+run = "bun run preview"

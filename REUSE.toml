@@ -9,8 +9,13 @@ version = 1
 path = [
   # Excluded from hawkeye by convention.
   ".gitignore",
-  # Graphic asset, not a text file hawkeye can header inline.
-  "docs/assets/favicon.svg",
+  # Static assets (SVGs) and generated Bun lockfile.
+  "docs/bun.lock",
+  "docs/public/**",
+  "docs/src/assets/**",
+  # Starlight docs content must start on line 1 with YAML frontmatter (`---`), so it cannot
+  # carry a leading HTML SPDX comment.
+  "docs/src/content/docs/**",
   # GitHub's issue-form parser silently rejects YAML starting with a comment.
   ".github/ISSUE_TEMPLATE/**",
   # No usable comment syntax / generated lockfiles.

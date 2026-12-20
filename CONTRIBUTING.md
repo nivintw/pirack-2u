@@ -10,8 +10,8 @@ Thanks for contributing!
 ## Toolchain (`mise` + `uv`)
 
 [mise](https://mise.jdx.dev/) is required to work on this repo (and is what CI uses via
-`jdx/mise-action`). `mise.toml` is the single source of truth for repo-level CLIs (`uv`,
-`prek`, `hawkeye`, `osv-scanner`, `taplo`) and project tasks. Python itself and `.venv`
+`jdx/mise-action`). `mise.toml` is the single source of truth for repo-level CLIs (`bun`,
+`uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`) and project tasks. Python itself and `.venv`
 stay owned by [uv](https://docs.astral.sh/uv/) via `.python-version` and `pyproject.toml` so
 the two tools never compete over the interpreter.
 
@@ -19,7 +19,7 @@ If you set `python.uv_venv_auto = "source"` in `~/.config/mise/config.toml`, `mi
 auto-activates `.venv` whenever you `cd` into the repo.
 
 Run `mise tasks` to see every available task (`setup`, `config`, `compile`, `flash`, `logs`,
-`test`, `gate`, `check`).
+`test`, `gate`, `check`, `docs:dev`, `docs:build`, `docs:preview`).
 
 ## Workflow
 
@@ -28,7 +28,7 @@ Run `mise tasks` to see every available task (`setup`, `config`, `compile`, `fla
 
    ```bash
    mise trust && mise install
-   mise run setup   # runs `uv sync` + `prek install`
+   mise run setup   # runs `uv sync`, `bun install`, and `prek install`
    ```
 
 3. Make your change. The pre-commit hooks run the full quality gate — the same checks run in CI.

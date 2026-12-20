@@ -30,10 +30,10 @@ dist/
 build/
 *.egg-info/
 
-### MkDocs ###
-site/
-# The social-cards plugin caches generated og:image renders here across builds.
-.cache/
+### Astro / Starlight (docs/) ###
+docs/node_modules/
+docs/dist/
+docs/.astro/
 
 ### ESPHome ###
 esphome/.esphome/
