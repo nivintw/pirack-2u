@@ -33,8 +33,8 @@ mise run check          # runs `mise run test` + `mise run gate`
 ```
 
 Run the gate before you consider a change done; fix what it flags rather than suppressing it.
-Hooks also run automatically on commit once `mise run setup` (which runs `uv sync` +
-`prek install`) has been run. Both local dev and CI install the repo-level CLIs (`uv`,
+Hooks also run automatically on commit once `mise run setup` (which runs `uv sync`, `bun install`,
+and `prek install`) has been run. Both local dev and CI install the repo-level CLIs (`bun`, `uv`,
 `prek`, `hawkeye`, `osv-scanner`, `taplo`) from `mise.toml` (single source of truth, bumped
 by Renovate).
 
@@ -46,18 +46,20 @@ version, so it's not just style. `main` is protected (no direct commits); branch
 
 ## Where things live
 
-- `mise.toml` — pinned repo-level CLIs (`uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`) and
-  project tasks (`setup`, `config`, `compile`, `flash`, `logs`, `test`, `gate`, `check`).
+- `mise.toml` — pinned repo-level CLIs (`bun`, `uv`, `prek`, `hawkeye`, `osv-scanner`, `taplo`)
+  and project tasks (`setup`, `config`, `compile`, `flash`, `logs`, `test`, `gate`, `check`,
+  `docs:dev`, `docs:build`, `docs:preview`).
 - `esphome/` — ESPHome firmware config (`pirack-2u.yaml`), pure C++ control logic
   (`includes/fan_control.h`), and `secrets.yaml.example` (real `secrets.yaml` is gitignored).
-- `docs/` — MkDocs Material documentation (`hardware.md`, `bringup.md`).
+- `docs/` — Astro Starlight documentation site built with Bun (`src/content/docs/hardware.md`,
+  `src/content/docs/bringup.md`).
 - `.github/workflows/` — CI and the release pipeline.
 - `tests/` — pytest suite (validates `esphome config`, GPIO pin safety, and compiles/runs C++
   unit tests against `esphome/includes/fan_control.h`).
 
 ## Toolchain (`mise` + `uv`)
 
-- **[mise](https://mise.jdx.dev/)** (`mise.toml`) pins the repo-level CLIs (`uv`, `prek`,
+- **[mise](https://mise.jdx.dev/)** (`mise.toml`) pins the repo-level CLIs (`bun`, `uv`, `prek`,
   `hawkeye`, `osv-scanner`, `taplo`) and provides project tasks (`mise tasks` to list them).
   Do not pin `python` in `mise.toml` — Python stays owned by `uv`.
 - **[uv](https://docs.astral.sh/uv/)** owns the Python interpreter (pinned in
@@ -70,4 +72,5 @@ version, so it's not just style. `main` is protected (no direct commits); branch
 Files carry SPDX headers (REUSE-compliant). `hawkeye` (`licenserc.toml`, run as part
 of `mise run gate` and on commit) inserts and formats headers automatically, and `reuse`
 verifies overall compliance. Only files that can't carry inline comments (JSON, lockfiles,
-binary assets) need an annotation in `REUSE.toml` (and an exclude in `licenserc.toml`).
+binary/SVG assets, frontmatter-first Starlight docs under `docs/src/content/docs/`) need an
+annotation in `REUSE.toml` (and an exclude in `licenserc.toml`).

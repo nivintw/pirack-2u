@@ -1,9 +1,7 @@
-<!--
-SPDX-FileCopyrightText: © 2026 Tyler Nivin
-SPDX-License-Identifier: MIT
--->
-
-# Bring-Up & Home Assistant
+---
+title: Bring-Up & Home Assistant
+description: Local mise setup, secrets generation, first USB flash, DS18B20 ROM discovery, and Home Assistant integration.
+---
 
 ## 1. Local environment & secrets
 
@@ -13,7 +11,7 @@ Python and `.venv`.
 
 ```bash
 mise trust && mise install
-mise run setup   # runs `uv sync` + `prek install`
+mise run setup   # runs `uv sync`, `bun install`, and `prek install`
 cp esphome/secrets.yaml.example esphome/secrets.yaml
 ```
 
@@ -83,14 +81,15 @@ sensor:
         state_class: measurement
 ```
 
-!!! note "Staleness timeout and steady temperatures"
-    The controller considers the CPU temperature fresh when a valid reading has arrived within
-    **CPU Temp Stale Timeout** (default `120 s`). Home Assistant only pushes updates over the
-    ESPHome API when the entity's value changes. Raw `node_thermal_zone_temp` readings
-    typically fluctuate by tenths of a degree across a cluster, keeping updates flowing. If
-    your sensor is heavily rounded and stays flat for over 2 minutes, either raise **CPU Temp
-    Stale Timeout** in Home Assistant or add small jitter/raw precision to the Prometheus
-    query.
+:::note[Staleness timeout and steady temperatures]
+The controller considers the CPU temperature fresh when a valid reading has arrived within
+**CPU Temp Stale Timeout** (default `120 s`). Home Assistant only pushes updates over the
+ESPHome API when the entity's value changes. Raw `node_thermal_zone_temp` readings
+typically fluctuate by tenths of a degree across a cluster, keeping updates flowing. If
+your sensor is heavily rounded and stays flat for over 2 minutes, either raise **CPU Temp
+Stale Timeout** in Home Assistant or add small jitter/raw precision to the Prometheus
+query.
+:::
 
 ### Exposed Home Assistant entities
 
