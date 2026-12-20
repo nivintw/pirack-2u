@@ -5,7 +5,7 @@
 # `[tool.uv] package = false` keeps uv from trying to build the repo. Run: uv run <tool>.
 [project]
 name = "pirack-2u"
-version = "0.0.0"
+version = "1.0.0"
 requires-python = ">=3.14"
 description = "ESP32-S3-ETH ESPHome fan controller and thermal monitoring for a 2U Raspberry Pi rack"
 authors = [{ name = "Tyler Nivin", email = "tyler.nivin@gmail.com" }]
